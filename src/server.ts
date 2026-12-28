@@ -1,3 +1,5 @@
+const BUG = process.env.BUG ?? "0";
+
 function log(level: "info" | "error" | "warn", message: string, data?: {}) {
   console.log(`[${level}] ${message}`, JSON.stringify(data, null, 2) ?? "");
 }
@@ -17,28 +19,31 @@ async function query() {
   }
 }
 async function queryWithRetry(orderId: string) {
-  const timeoutMs = 1000;
-  for (let attempt = 0; attempt < 5; attempt++) {
+  const timeoutMs = BUG === "2" ? 40 : 1000;
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
       const timeout = Bun.sleep(timeoutMs).then(() => {
         throw new Error("query timed out");
       });
-      Promise.race([query(), timeout]);
+      await Promise.race([query(), timeout]); // a timed-out query keeps running
       return;
-    } catch (error) {
-      log("warn", (error as Error).message, {
+    } catch (e) {
+      log("warn", (e as Error).message, {
         orderId,
         attempt,
         activeConnections: active,
       });
     }
   }
+  throw new Error("database unavailable");
 }
 const prices: Record<string, number> = {
   pen: 10,
   notebook: 120,
   backpack: 950,
 };
+
+if (BUG !== "1") prices.mug = 150;
 
 const server = Bun.serve({
   port: 3000,
@@ -51,7 +56,9 @@ const server = Bun.serve({
           const { item, qty } = body as { item: string; qty: number };
           await queryWithRetry(orderId);
           const unitPrice = prices[item]!;
-          const total = unitPrice * qty;
+          const bill = BUG === "3" && qty > 3 ? qty - 1 : qty;
+
+          const total = bill * unitPrice;
 
           log("info", "Order processed", { item, qty, total, unitPrice });
           return new Response(JSON.stringify({ total, unitPrice }), {
